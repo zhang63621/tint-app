@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>调色配方助手</title>
+  <link rel="manifest" href="data:application/manifest+json,{%22name%22:%22调色配方助手%22,%22short_name%22:%22调色%22,%22start_url%22:%22./tint-app.html%22,%22display%22:%22standalone%22,%22background_color%22:%22%23ffffff%22,%22theme_color%22:%22%231976d2%22}">
+  <style>
+    * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { padding: 16px; max-width: 600px; margin: 0 auto; background: #f9f9f9; }
+    h1 { text-align: center; color: #1976d2; }
+    input, textarea, button, select { width: 100%; padding: 10px; margin: 6px 0; border: 1px solid #ccc; border-radius: 4px; }
+    button { background: #1976d2; color: white; border: none; cursor: pointer; }
+    button.secondary { background: #6c757d; }
+    button.copy { background: #4caf50; font-size: 14px; padding: 6px; }
+    .card { background: white; padding: 16px; margin: 12px 0; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    .base-row { display: flex; gap: 8px; margin-bottom: 8px; }
+    .base-row input { flex: 1; }
+    .hidden { display: none; }
+    .percent { color: #e91e63; font-weight: bold; }
+  </style>
+</head>
+<body>
+
+<div id="home-screen">
+  <h1>🎨 调色配方助手</h1>
+  <input type="text" id="search-input" placeholder="输入色号（如 1C）" />
+  <button onclick="searchColor()">搜索</button>
+  <button onclick="showForm('new')">➕ 新增色号</button>
+  <div id="search-results" class="card hidden"></div>
+</div>
+
+<div id="detail-screen" class="hidden">
+  <h2 id="detail-name">色号详情</h2>
+  <button onclick="backToHome()">← 返回</button>
+  <div class="card">
+    <input id="edit-name" placeholder="色号名称（如 1C）" />
+    <input id="edit-lab" placeholder="色彩空间（L,A,B,C,H）" />
+    <input id="edit-order" placeholder="订单号" />
+    <input id="edit-viscosity" placeholder="丝厚（自由文本）" />
+    <textarea id="edit-notes" placeholder="备注"></textarea>
+
+    <h3>色母配方</h3>
+    <div id="bases-container"></div>
+    <button onclick="addBaseRow()">➕ 添加色母</button>
+
+    <br>
+    <button onclick="saveColor()" style="background:#388e3c;">💾 保存色号</button>
+    <button onclick="copyFormula()" class="copy">📋 复制配方</button>
+    <div id="copy-hint" style="color:green; margin-top:6px; font-size:14px;"></div>
+  </div>
+</div>
+
+<script>
+// 初始化示例数据（仅当无数据时）
+function initSampleData() {
+  const data = JSON.parse(localStorage.getItem('tintColors') || '{}');
+  if (Object.keys(data).length === 0) {
+    localStorage.setItem('tintColors', JSON.stringify({
+      "1C": { name:"1C", lab:"L:50,A:20,B:30,C:35,H:40", order:"ORD-001", viscosity:"120μm", notes:"标准红", bases:[{name:"Red Base", weight:30},{name:"White Base", weight:70}] },
+      "2C": { name:"2C", lab:"L:60,A:-10,B:40,C:42,H:100", order:"ORD-002", viscosity:"100μm", notes:"亮黄", bases:[{name:"Yellow 500", weight:25},{name:"Clear", weight:75}] },
+      "3C": { name:"3C", lab:"L:30,A:15,B:-20,C:25,H:300", order:"ORD-003", viscosity:"150μm", notes:"深蓝", bases:[{name:"Blue 700", weight:40},{name:"Black", weight:10},{name:"Base Clear", weight:50}] },
+      "4C": { name:"4C", lab:"L:70,A:5,B:10,C:12,H:60", order:"ORD-004", viscosity:"90μm", notes:"浅米", bases:[{name:"White", weight:90},{name:"Yellow Tint", weight:10}] },
+      "5C": { name:"5C", lab:"L:40,A:25,B:0,C:25,H:0", order:"ORD-005", viscosity:"110μm", notes:"正红", bases:[{name:"Red Pure", weight:100}] }
+    }));
+  }
+}
+
+// 加载数据
+let currentColorKey = '';
+initSampleData();
+
+function backToHome() {
+  document.getElementById('home-screen').classList.remove('hidden');
+  document.getElementById('detail-screen').classList.add('hidden');
+}
+
+function showForm(mode) {
+  currentColorKey = mode === 'new' ? '' : currentColorKey;
+  const isNew = mode === 'new';
+  
+  document.getElementById('edit-name').value = isNew ? '' : '';
+  document.getElementById('edit-lab').value = '';
+  document.getElementById('edit-order').value = '';
+  document.getElementById('edit-viscosity').value = '';
+  document.getElementById('edit-notes').value = '';
+  document.getElementById('bases-container').innerHTML = '';
+  
+  if (isNew) {
+    addBaseRow();
+  }
+
+  document.getElementById('home-screen').classList.add('hidden');
+  document.getElementById('detail-screen').classList.remove('hidden');
+  document.querySelector('#detail-screen h2').textContent = isNew ? '➕ 新增色号' : '✏️ 编辑色号';
+}
+
+function searchColor() {
+  const query = document.getElementById('search-input').value.trim().toUpperCase();
+  if (!query) return;
+
+  const all = JSON.parse(localStorage.getItem('tintColors') || '{}');
+  if (all[query]) {
+    loadColorForEdit(query, all[query]);
+  } else {
+    document.getElementById('search-results').innerHTML = `<p>未找到色号 "${query}"。你可以<a href="#" onclick="showForm('new');event.preventDefault()">新增它</a>。</p>`;
+    document.getElementById('search-results').classList.remove('hidden');
+  }
+}
+
+function loadColorForEdit(key, data) {
+  currentColorKey = key;
+  document.getElementById('edit-name').value = data.name || key;
+  document.getElementById('edit-lab').value = data.lab || '';
+  document.getElementById('edit-order').value = data.order || '';
+  document.getElementById('edit-viscosity').value = data.viscosity || '';
+  document.getElementById('edit-notes').value = data.notes || '';
+
+  const container = document.getElementById('bases-container');
+  container.innerHTML = '';
+  (data.bases || []).forEach(base => {
+    addBaseRow(base.name, base.weight);
+  });
+  if (data.bases && data.bases.length === 0) addBaseRow();
+
+  document.getElementById('home-screen').classList.add('hidden');
+  document.getElementById('detail-screen').classList.remove('hidden');
+  document.querySelector('#detail-screen h2').textContent = `色号：${key}`;
+}
+
+function addBaseRow(name = '', weight = '') {
+  const div = document.createElement('div');
+  div.className = 'base-row';
+  div.innerHTML = `
+    <input type="text" placeholder="色母名称" value="${name}" oninput="recalculatePercentages()" />
+    <input type="number" step="0.01" placeholder="克重" value="${weight}" oninput="recalculatePercentages()" />
+    <span class="percent" id="pct-${Math.random().toString(36).slice(2, 9)}">0.00%</span>
+  `;
+  document.getElementById('bases-container').appendChild(div);
+}
+
+function recalculatePercentages() {
+  const rows = document.querySelectorAll('.base-row');
+  let total = 0;
+  const weights = [];
+
+  rows.forEach(row => {
+    const w = parseFloat(row.children[1].value) || 0;
+    weights.push(w);
+    total += w;
+  });
+
+  rows.forEach((row, i) => {
+    const pctSpan = row.querySelector('.percent');
+    if (total > 0) {
+      const pct = (weights[i] / total * 100).toFixed(2);
+      pctSpan.textContent = `${pct}%`;
+    } else {
+      pctSpan.textContent = '0.00%';
+    }
+  });
+}
+
+function saveColor() {
+  const name = document.getElementById('edit-name').value.trim().toUpperCase();
+  if (!name) { alert('请输入色号名称！'); return; }
+
+  const bases = [];
+  document.querySelectorAll('.base-row').forEach(row => {
+    const n = row.children[0].value.trim();
+    const w = parseFloat(row.children[1].value) || 0;
+    if (n && w >= 0) bases.push({ name: n, weight: w });
+  });
+
+  if (bases.length === 0) { alert('请至少添加一个色母！'); return; }
+
+  const colorData = {
+    name,
+    lab: document.getElementById('edit-lab').value,
+    order: document.getElementById('edit-order').value,
+    viscosity: document.getElementById('edit-viscosity').value,
+    notes: document.getElementById('edit-notes').value,
+    bases
+  };
+
+  const all = JSON.parse(localStorage.getItem('tintColors') || '{}');
+  all[name] = colorData;
+  localStorage.setItem('tintColors', JSON.stringify(all));
+
+  alert(`色号 ${name} 已保存！`);
+  backToHome();
+}
+
+async function copyFormula() {
+  const name = document.getElementById('edit-name').value || '未知色号';
+  let text = `色号: ${name}\n`;
+
+  const fields = [
+    { label: '色彩空间', value: document.getElementById('edit-lab').value },
+    { label: '订单号', value: document.getElementById('edit-order').value },
+    { label: '丝厚', value: document.getElementById('edit-viscosity').value },
+    { label: '备注', value: document.getElementById('edit-notes').value }
+  ];
+
+  fields.forEach(f => {
+    if (f.value) text += `${f.label}: ${f.value}\n`;
+  });
+
+  text += '\n色母配方:\n';
+  document.querySelectorAll('.base-row').forEach(row => {
+    const n = row.children[0].value;
+    const w = row.children[1].value;
+    const p = row.querySelector('.percent').textContent;
+    if (n) text += `${n}: ${w}g (${p})\n`;
+  });
+
+  try {
+    await navigator.clipboard.writeText(text);
+    const hint = document.getElementById('copy-hint');
+    hint.textContent = '✅ 配方已复制！';
+    setTimeout(() => hint.textContent = '', 2000);
+  } catch (err) {
+    alert('复制失败，请手动选择文本复制。');
+  }
+}
+
+// 初始化主页
+document.getElementById('search-input').addEventListener('keypress', (e) => {
+  if (e.key === 'Enter') searchColor();
+});
+</script>
+
+</body>
+</html>
